@@ -46,10 +46,10 @@ tr:last-child td{border-bottom:none}
 .distribution-placeholder{font-size:13px;color:#6c757d}
 .distribution-hint{font-size:13px;color:#666;margin-top:8px}
 .recipient-list{display:flex;flex-direction:column;gap:8px;margin-top:10px}
-.recipient-row{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid #dfe6ee;border-radius:6px;background:#fff}
-.recipient-row input[type="text"]{flex:1;border:1px solid #cfd8e3;border-radius:4px;padding:7px 8px;font-size:14px}
+.recipient-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 10px;border:1px solid #dfe6ee;border-radius:6px;background:#fff}
+.recipient-row input[type="text"]{flex:1;min-width:120px;border:1px solid #cfd8e3;border-radius:4px;padding:7px 8px;font-size:14px}
 .recipient-row label{font-size:13px;color:#1F3864;display:flex;align-items:center;gap:4px}
-.recipient-row .remove-btn{border:none;background:#e53935;color:#fff;border-radius:4px;padding:4px 8px;cursor:pointer;font-size:12px}
+.remove-btn{border:none;background:#e53935;color:#fff;border-radius:4px;padding:4px 8px;cursor:pointer;font-size:12px;flex-shrink:0}
 .add-recipient-btn{margin-top:8px;padding:8px 12px;border:none;border-radius:6px;background:#1F3864;color:#fff;cursor:pointer;font-size:13px;font-weight:700}
 @font-face {
     font-family: 'TT Hoves Pro Light';
@@ -66,8 +66,9 @@ tr:last-child td{border-bottom:none}
 <main>
   <div class="card">
     <label class="distribution-label" style="margin-bottom:4px">Existing Drawing Register (optional)</label>
-    <div id="oldXlsxDropzone" class="distribution-zone" tabindex="0" style="cursor:pointer;padding:16px;margin-bottom:20px">
-      <div class="distribution-placeholder" id="oldXlsxStatus">Drop an existing Drawing_Register.xlsx here, or click to select, to add these new drawings to it</div>
+    <div id="oldXlsxDropzone" class="distribution-zone" tabindex="0" style="cursor:pointer;padding:16px;margin-bottom:20px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px">
+      <div class="distribution-placeholder" id="oldXlsxStatus" style="flex:1;min-width:200px">Drop an existing Drawing_Register.xlsx here, or click to select, to add these new drawings to it</div>
+      <button type="button" id="oldXlsxRemoveBtn" class="remove-btn" hidden>Remove</button>
     </div>
     <input type="file" id="oldXlsxInput" accept=".xlsx" style="position:absolute;opacity:0;pointer-events:none;width:1px;height:1px">
 
@@ -94,7 +95,7 @@ tr:last-child td{border-bottom:none}
   <div class="card" id="step1Card" hidden>
     <div class="step-header"><div class="step-badge">1</div>Checking filenames</div>
     <table id="checkTable">
-      <thead><tr><th>File name</th><th style="width:90px;text-align:center">Checked</th></tr></thead>
+      <thead><tr><th>File name</th><th style="width:90px;text-align:center">Checked</th><th style="width:90px;text-align:center">Remove</th></tr></thead>
       <tbody id="checkTbody"></tbody>
     </table>
     <div id="step1Summary"></div>
@@ -1022,11 +1023,38 @@ function downloadBlob(blob, filename) {
 
 // ── UI helpers ────────────────────────────────────────────────────────────────
 
-function addCheckRow(name, ok) {
+function addCheckRow(file, ok) {
   const tr = document.createElement('tr');
-  tr.innerHTML = `<td style="word-break:break-all">${name}</td>
-    <td style="text-align:center"><span class="${ok?'tick':'cross'}">${ok?'✓':'✗'}</span></td>`;
+  tr.innerHTML = `<td style="word-break:break-all">${file.name}</td>
+    <td style="text-align:center"><span class="${ok?'tick':'cross'}">${ok?'✓':'✗'}</span></td>
+    <td style="text-align:center"></td>`;
+  const removeBtn = document.createElement('button');
+  removeBtn.type = 'button';
+  removeBtn.className = 'remove-btn';
+  removeBtn.textContent = 'Remove';
+  removeBtn.addEventListener('click', () => removeFile(file));
+  tr.lastElementChild.appendChild(removeBtn);
   document.getElementById('checkTbody').appendChild(tr);
+}
+
+// Drop a file that was accidentally included in the batch, then re-run the
+// filename check over whatever's left.
+function removeFile(file) {
+  allPdfs = allPdfs.filter(f => f !== file);
+  if (allPdfs.length) {
+    processFiles(allPdfs);
+  } else {
+    _pendingFiles = [];
+    _pendingEntries = null;
+    document.getElementById('checkTbody').innerHTML = '';
+    document.getElementById('step1Summary').innerHTML = '';
+    document.getElementById('registerProgress').innerHTML = '';
+    document.getElementById('step1Card').hidden = true;
+    document.getElementById('step2Card').hidden = true;
+    document.getElementById('resultsCard').hidden = true;
+    _xlsxBlob = null; _pdfBlob = null; _errorText = null;
+    document.getElementById('createExcelBtn').disabled = true;
+  }
 }
 
 function setProgress(msg, done=false) {
@@ -1092,12 +1120,12 @@ async function processFiles(files) {
       
       // 3. SAVE TO allEntries
       // Now 'rf' actually contains the fallback revision, so the Excel sheet will see it!
-      allEntries.push({file, fields:rf}); 
-      addCheckRow(file.name, ok);
+      allEntries.push({file, fields:rf});
+      addCheckRow(file, ok);
     } catch(e) {
       errorEntries.push({name:file.name, reasons:[`Could not read PDF: ${e.message}`]});
       allEntries.push({file, fields:{}});
-      addCheckRow(file.name, false);
+      addCheckRow(file, false);
     }
     await sleep(0); // let browser repaint
   }
@@ -1359,11 +1387,16 @@ fileInput.addEventListener('change', e => {
 const oldXlsxDropzone = document.getElementById('oldXlsxDropzone');
 const oldXlsxInput = document.getElementById('oldXlsxInput');
 const oldXlsxStatus = document.getElementById('oldXlsxStatus');
+const oldXlsxRemoveBtn = document.getElementById('oldXlsxRemoveBtn');
+const OLD_XLSX_DEFAULT_STATUS = oldXlsxStatus.textContent;
 let _oldRegisterData = null;
 // Historical per-issue 'x' marks for recipients loaded from an old register,
 // keyed by lowercased name — kept separately since the recipient rows in the
 // form only track name + "this issue", not the full mark history.
 let _recipientMarksByName = new Map();
+// Names appended to the distribution list by the current old register, so
+// "Remove" can undo exactly those rows if the wrong file was loaded.
+let _namesAddedFromOldRegister = [];
 
 async function loadOldRegister(file) {
   if (!file) return;
@@ -1377,6 +1410,8 @@ async function loadOldRegister(file) {
     const data = await parseExistingRegister(buf);
     _oldRegisterData = data;
     oldXlsxStatus.textContent = `Loaded "${file.name}" — ${data.entries.length} existing drawing(s), ${data.issueColumns.length} past issue(s). New drawings will be added/updated in it.`;
+    oldXlsxRemoveBtn.hidden = false;
+    _namesAddedFromOldRegister = [];
     if (data.recipients.length) {
       // Add to the distribution list rather than replacing it. Carried-over
       // recipients default to included for "this issue" too, so nobody
@@ -1385,6 +1420,7 @@ async function loadOldRegister(file) {
       data.recipients.forEach(r => {
         _recipientMarksByName.set(r.name.toLowerCase(), r.marks);
         current.push({name: r.name, thisIssue: true});
+        _namesAddedFromOldRegister.push(r.name);
       });
       renderRecipientRows(current);
       if (data.recipients.some(r => r.cde)) document.getElementById('sharedCDE').checked = true;
@@ -1396,12 +1432,33 @@ async function loadOldRegister(file) {
   }
 }
 
+// Undo an accidentally-loaded register: drop it from the merge, forget its
+// distribution history, and remove the recipient rows it added.
+function clearOldRegister() {
+  _oldRegisterData = null;
+  _recipientMarksByName = new Map();
+  const namesToRemove = new Set(_namesAddedFromOldRegister.map(n => n.toLowerCase()));
+  _namesAddedFromOldRegister = [];
+  if (namesToRemove.size) {
+    const remaining = getDistributionRecipients().filter(r => !namesToRemove.has(r.name.toLowerCase()));
+    renderRecipientRows(remaining);
+  }
+  oldXlsxStatus.textContent = OLD_XLSX_DEFAULT_STATUS;
+  oldXlsxRemoveBtn.hidden = true;
+  oldXlsxInput.value = '';
+}
+
 oldXlsxDropzone.addEventListener('click', () => {
   if (typeof oldXlsxInput.showPicker === 'function') {
     oldXlsxInput.showPicker().catch(() => oldXlsxInput.click());
   } else {
     oldXlsxInput.click();
   }
+});
+
+oldXlsxRemoveBtn.addEventListener('click', e => {
+  e.stopPropagation(); // don't let this bubble to the dropzone and reopen the file picker
+  clearOldRegister();
 });
 
 oldXlsxDropzone.addEventListener('dragover', e => {
