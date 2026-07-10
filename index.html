@@ -422,19 +422,22 @@ function checkOneFile(filename, cf) {
   const p2 = p1 + cf.status.length + 1;     // after status + '-'
 
   if (!stem.startsWith(cf.drawing_no, p0)) {
-    reasons.push("Drawing No. was incorrect (should be '" + cf.drawing_no + "')");
+    const filenameDwgNo = stem.slice(p0, p0 + cf.drawing_no.length) || '(nothing)';
+    reasons.push("Drawing No. in filename ('" + filenameDwgNo + "') does not match Drawing No. in title block ('" + cf.drawing_no + "')");
   } else if (stem[cf.drawing_no.length] !== '-') {
     reasons.push("Drawing No. '" + cf.drawing_no + "' must be followed by '-'");
   }
 
   if (!stem.startsWith(cf.status, p1)) {
-    reasons.push("Status was incorrect (should be '" + cf.status + "')");
+    const filenameStatus = stem.slice(p1, p1 + cf.status.length) || '(nothing)';
+    reasons.push("Status in filename ('" + filenameStatus + "') does not match Status in title block ('" + cf.status + "')");
   } else if (/^[a-zA-Z0-9]/.test(stem[p1 + cf.status.length] || '')) {
     reasons.push("Status '" + cf.status + "' must be followed by '-'");
   }
 
   if (!stem.startsWith(cf.revision, p2)) {
-    reasons.push("Revision number was incorrect (should be '" + cf.revision + "')");
+    const filenameRev = stem.slice(p2, p2 + cf.revision.length) || '(nothing)';
+    reasons.push("Revision in filename ('" + filenameRev + "') does not match Revision in title block ('" + cf.revision + "')");
   } else {
     const afterRev = stem.slice(p2 + cf.revision.length);
     if (afterRev && /^[a-zA-Z0-9]/.test(afterRev)) {
@@ -455,6 +458,22 @@ function getCatNum(drawingNo) {
   return null;
 }
 
+// The sequence number within a category, e.g. "...-0120" -> 20 (the part of
+// the last segment after the 2-digit category code).
+function getSortSeq(drawingNo) {
+  if (!drawingNo) return null;
+  const segs = drawingNo.split('-').filter(Boolean);
+  if (!segs.length) return null;
+  const n = parseInt(segs[segs.length-1].slice(2), 10);
+  return Number.isNaN(n) ? null : n;
+}
+
+function bySequence(a, b) {
+  const sa = getSortSeq(a.drawing_no), sb = getSortSeq(b.drawing_no);
+  if (sa !== null && sb !== null && sa !== sb) return sa - sb;
+  return a.drawing_no < b.drawing_no ? -1 : (a.drawing_no > b.drawing_no ? 1 : 0);
+}
+
 // Takes canonical entries: {drawing_no, drawing_title, currentIssueCell, revisions:{label:rev}}
 function groupByCategory(entries) {
   const byCat = {}, uncat = [];
@@ -473,13 +492,13 @@ function groupByCategory(entries) {
   const result = [];
   for (const [num, name] of CATEGORIES) {
     if (byCat[num]) {
-      byCat[num].sort((a,b) => a.drawing_no < b.drawing_no ? -1 : 1);
+      byCat[num].sort(bySequence);
       result.push([`(${num}) ${name}`, byCat[num]]);
     }
   }
 
   if (uncat.length) {
-    uncat.sort((a,b) => a.drawing_no < b.drawing_no ? -1 : 1);
+    uncat.sort(bySequence);
     result.push(['Uncategorised', uncat]);
   }
 
@@ -542,6 +561,37 @@ function getDistributionRecipients() {
     const thisIssue = row.querySelector('.this-issue-cb').checked;
     return {name, cde, email, thisIssue};
   }).filter(item => item.name);
+}
+
+// Pull a name/email out of whatever a drag-drop or paste actually offers.
+// Mail clients are inconsistent about which MIME types they populate, so try
+// plain text, then a URI list, then fall back to parsing the HTML flavour.
+function extractClipboardText(dataTransfer) {
+  let text = dataTransfer.getData('text/plain');
+  if (!text) text = dataTransfer.getData('text/uri-list');
+  if (!text) {
+    const html = dataTransfer.getData('text/html');
+    if (html) {
+      let quotedMatch = html.match(/&quot;([^&]+)&quot;/);
+      if (quotedMatch) {
+        text = '"' + quotedMatch[1] + '"';
+      } else {
+        quotedMatch = html.match(/"([^"]+)"/);
+        if (quotedMatch) {
+          text = quotedMatch[0];
+        } else {
+          const emailMatch = html.match(/([a-zA-Z0-9._%-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/g);
+          if (emailMatch) text = emailMatch[0];
+          else {
+            // Last resort: strip tags and use whatever text remains
+            const stripped = html.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').trim();
+            if (stripped) text = stripped;
+          }
+        }
+      }
+    }
+  }
+  return text;
 }
 
 function insertDistributionText(text, targetInput=null) {
@@ -623,8 +673,8 @@ function renderRecipientRows(recipients=[]) {
     nameInput.addEventListener('dragover', e => e.preventDefault());
     nameInput.addEventListener('drop', e => {
       e.preventDefault();
-      const text = e.dataTransfer.getData('text/plain') || '';
-      insertDistributionText(text, nameInput);
+      const text = extractClipboardText(e.dataTransfer) || '';
+      if (text) insertDistributionText(text, nameInput);
     });
     row.querySelector('.remove-btn').addEventListener('click', () => {
       const current = getDistributionRecipients();
@@ -1490,34 +1540,13 @@ distributionZone.addEventListener('drop', e => {
   e.stopPropagation();
   distributionZone.classList.remove('drag-over');
 
-  // Try multiple data formats to capture email addresses
-  let text = e.dataTransfer.getData('text/plain');
-  if (!text) text = e.dataTransfer.getData('text/uri-list');
-  if (!text) {
-    const html = e.dataTransfer.getData('text/html');
-    if (html) {
-      // Extract quoted display name or email from HTML
-      let quotedMatch = html.match(/&quot;([^&]+)&quot;/);
-      if (quotedMatch) {
-        text = '"' + quotedMatch[1] + '"';
-      } else {
-        quotedMatch = html.match(/"([^"]+)"/);
-        if (quotedMatch) {
-          text = quotedMatch[0];
-        } else {
-          const emailMatch = html.match(/([a-zA-Z0-9._%-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/g);
-          if (emailMatch) text = emailMatch[0];
-        }
-      }
-    }
-  }
-
+  const text = extractClipboardText(e.dataTransfer);
   if (text) insertDistributionText(text);
 });
 
 distributionZone.addEventListener('paste', e => {
   e.preventDefault();
-  const text = (e.clipboardData || window.clipboardData).getData('text/plain');
+  const text = extractClipboardText(e.clipboardData || window.clipboardData);
   if (text) insertDistributionText(text);
 });
 
