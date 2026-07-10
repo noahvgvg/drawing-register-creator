@@ -468,7 +468,18 @@ function getSortSeq(drawingNo) {
   return Number.isNaN(n) ? null : n;
 }
 
-function bySequence(a, b) {
+// The third field of the drawing number (e.g. "0541-MCW-01-00-DR-A-0121" ->
+// "01") — typically the volume/zone code. Used to silently cluster drawings
+// by zone within a category, with no sub-header of its own.
+function getZoneCode(drawingNo) {
+  if (!drawingNo) return '';
+  const segs = drawingNo.split('-').filter(Boolean);
+  return segs.length >= 3 ? segs[2] : '';
+}
+
+function byDrawingOrder(a, b) {
+  const za = getZoneCode(a.drawing_no), zb = getZoneCode(b.drawing_no);
+  if (za !== zb) return za < zb ? -1 : 1;
   const sa = getSortSeq(a.drawing_no), sb = getSortSeq(b.drawing_no);
   if (sa !== null && sb !== null && sa !== sb) return sa - sb;
   return a.drawing_no < b.drawing_no ? -1 : (a.drawing_no > b.drawing_no ? 1 : 0);
@@ -492,13 +503,13 @@ function groupByCategory(entries) {
   const result = [];
   for (const [num, name] of CATEGORIES) {
     if (byCat[num]) {
-      byCat[num].sort(bySequence);
+      byCat[num].sort(byDrawingOrder);
       result.push([`(${num}) ${name}`, byCat[num]]);
     }
   }
 
   if (uncat.length) {
-    uncat.sort(bySequence);
+    uncat.sort(byDrawingOrder);
     result.push(['Uncategorised', uncat]);
   }
 
@@ -616,7 +627,9 @@ function insertDistributionText(text, targetInput=null) {
     return;
   }
 
-  // Extract all quoted names from the text
+  // Extract all quoted names from the text (Outlook wraps each display name
+  // in quotes when copying multiple recipients, e.g. "John Doe" <john@x.com>;
+  // "Jane Smith" <jane@x.com>)
   const allQuotedMatches = input_text.match(/"([^"]+)"/g);
   const names = [];
   if (allQuotedMatches && allQuotedMatches.length > 0) {
@@ -626,12 +639,14 @@ function insertDistributionText(text, targetInput=null) {
       if (name) names.push(name);
     });
   } else {
-    // No quotes found, try to extract single email or use as-is
-    const emailMatch = input_text.match(/([a-zA-Z0-9._%-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
-    if (emailMatch) {
-      names.push(emailMatch[0]);
+    // No quotes: pull out every email address at once (covers multiple
+    // recipients separated by ';', ',' or newlines, in any combination).
+    const allEmails = input_text.match(/[a-zA-Z0-9._%-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g);
+    if (allEmails && allEmails.length) {
+      names.push(...allEmails);
     } else {
-      names.push(input_text);
+      // No emails either — treat each ';'/newline-separated chunk as one name
+      input_text.split(/[;\n]+/).map(s => s.trim()).filter(Boolean).forEach(n => names.push(n));
     }
   }
 
